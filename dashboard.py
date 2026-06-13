@@ -23,7 +23,6 @@ current_chart = "line" # текущий отображаемый тип граф
 cat_filter_combobox = None
 start_date_entry = None
 end_date_entry = None
-_filter_update_id = None
 
 # Переменные для настроек графиков
 line_period_var = None      # период агрегации (D, W, M)
@@ -72,7 +71,7 @@ def load_and_preprocess_data(filepath='data_final_view.csv'):
         df['day_of_week'] = df['datetime'].dt.dayofweek
         df['month'] = df['datetime'].dt.month
 
-        # Выручка без скидки (требование варианта – broadcasting)
+        # Выручка без скидки 
         df['revenue'] = df['price'] * df['qty']
         # Выручка с учётом скидки (для линейного графика)
         df['total'] = df['revenue'] * (1 - df['discount'])
@@ -99,18 +98,14 @@ def load_and_preprocess_data(filepath='data_final_view.csv'):
         messagebox.showerror("Ошибка", f"Не удалось загрузить данные:\n{str(e)}")
         return None
 
-# _____________________2. ФУНКЦИИ ФИЛЬТРАЦИИ И ОБНОВЛЕНИЯ_____________________
+# _____________________2. ФУНКЦИЯ ФИЛЬТРАЦИИ_____________________
 def apply_filters():
-    """
-    Применяет выбранные пользователем фильтры (категория, диапазон дат)
-    и перерисовывает текущий график.
-    """
     global df_work, df_raw
     if df_raw is None:
         return
     filtered = df_raw.copy()
 
-    # Фильтр по категории товара
+    # Фильтр по категории товара (мгновенный)
     if cat_filter_combobox is not None:
         selected_cat = cat_filter_combobox.get()
         if selected_cat != "Все категории":
@@ -120,7 +115,7 @@ def apply_filters():
             except ValueError:
                 pass
 
-    # Фильтр по диапазону дат (формат ДД.ММ.ГГГГ)
+    # Фильтр по диапазону дат (применяется только при вызове apply_filters, т.е. по кнопке)
     if start_date_entry is not None and end_date_entry is not None:
         start_str = start_date_entry.get().strip()
         end_str = end_date_entry.get().strip()
@@ -128,10 +123,26 @@ def apply_filters():
             try:
                 start_date = pd.to_datetime(start_str, dayfirst=True)
                 end_date = pd.to_datetime(end_str, dayfirst=True)
+                
+                # Проверка: дата начала не должна быть больше даты окончания
+                if start_date > end_date:
+                    messagebox.showerror(
+                        "Ошибка диапазона дат",
+                        "Дата начала не может быть позже даты окончания.\n"
+                        "Пожалуйста, введите корректный диапазон."
+                    )
+                    return
+                
                 filtered = filtered[(filtered['datetime'] >= start_date) &
                                     (filtered['datetime'] <= end_date)]
-            except Exception:
-                pass
+            except Exception as error:
+                messagebox.showerror(
+                    "Ошибка ввода даты",
+                    f"Не удалось распознать дату.\n"
+                    f"Ожидается формат: ДД.ММ.ГГГГ (например, 31.12.2025)\n"
+                    f"Причина: {str(error)}"
+                )
+                return   
 
     df_work = filtered
 
@@ -146,16 +157,6 @@ def apply_filters():
         plot_heatmap()
     else:
         plot_line_chart()
-
-def schedule_filter_update(event=None):
-    """
-    Отложенное обновление фильтров при вводе дат (задержка 500 мс),
-    чтобы не вызывать перерисовку на каждый символ.
-    """
-    global _filter_update_id
-    if _filter_update_id is not None:
-        canvas.get_tk_widget().after_cancel(_filter_update_id)
-    _filter_update_id = canvas.get_tk_widget().after(500, apply_filters)
 
 # _____________________3. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ_____________________
 def clear_figure():
@@ -189,7 +190,7 @@ def plot_line_chart():
         rule = 'W'
         freq_label = 'неделя'
     else:
-        rule = 'ME'          # для месяца в новых версиях pandas
+        rule = 'ME'          
         freq_label = 'месяц'
 
     volatility_mode = line_volatility_var.get()
@@ -370,7 +371,7 @@ def create_gui():
     filter_frame = tk.LabelFrame(root, text="Фильтры", bg="#f0f2f5", font=("Arial", 10, "bold"))
     filter_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
 
-    # Выбор категории
+    # Выбор категории (мгновенное обновление)
     tk.Label(filter_frame, text="Категория:", bg="#f0f2f5").grid(row=0, column=0, padx=5, pady=5, sticky="e")
     categories = ["Все категории"] + sorted(df_work['cat_code'].unique().tolist())
     cat_filter_combobox = ttk.Combobox(filter_frame, values=categories, state="readonly", width=15)
@@ -378,16 +379,19 @@ def create_gui():
     cat_filter_combobox.grid(row=0, column=1, padx=5, pady=5)
     cat_filter_combobox.bind('<<ComboboxSelected>>', lambda e: apply_filters())
 
-    # Диапазон дат
+    # Диапазон дат (обновление только по кнопке)
     tk.Label(filter_frame, text="Дата от (ДД.ММ.ГГГГ):", bg="#f0f2f5").grid(row=0, column=2, padx=5, pady=5, sticky="e")
     start_date_entry = tk.Entry(filter_frame, width=12)
     start_date_entry.grid(row=0, column=3, padx=5, pady=5)
-    start_date_entry.bind('<KeyRelease>', schedule_filter_update)
 
     tk.Label(filter_frame, text="до:", bg="#f0f2f5").grid(row=0, column=4, padx=5, pady=5)
     end_date_entry = tk.Entry(filter_frame, width=12)
     end_date_entry.grid(row=0, column=5, padx=5, pady=5)
-    end_date_entry.bind('<KeyRelease>', schedule_filter_update)
+
+    # Кнопка "Обновить" для применения дат
+    btn_apply_date = tk.Button(filter_frame, text="Обновить", command=apply_filters,
+                               bg="#607D8B", fg="white", font=("Arial", 9, "bold"))
+    btn_apply_date.grid(row=0, column=6, padx=10, pady=5)
 
     # _____________________Панель настроек графиков_____________________
     settings_frame = tk.LabelFrame(root, text="Настройки графика", bg="#f0f2f5", font=("Arial", 10, "bold"))
